@@ -1,0 +1,48 @@
+.cm-has-minimap > .cm-scroller {
+  --cm-minimap-width: min(120px, 16.666667%);
+}
+
+.cm-has-minimap > .cm-scroller > .cm-minimap-gutter {
+  position: sticky;
+  top: 0;
+  right: 0;
+  flex: 0 0 var(--cm-minimap-width);
+  height: 100%;
+  overflow: hidden;
+  transform: none;
+  z-index: 5;
+  background: var(--page, Canvas);
+  border-inline-start: 1px solid var(--border, #8884);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.cm-minimap-gutter canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.cm-minimap-viewport {
+  position: absolute;
+  top: 0;
+  inset-inline: 0;
+  box-sizing: border-box;
+  border: 1px solid #888a;
+  background: #8882;
+  cursor: grab;
+}
+
+.cm-minimap-gutter[data-dragging],
+.cm-minimap-gutter[data-dragging] .cm-minimap-viewport {
+  cursor: grabbing;
+}
+
+.cm-minimap-gutter[data-dragging] .cm-minimap-viewport {
+  background: #8884;
+}

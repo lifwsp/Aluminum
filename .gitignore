@@ -1,0 +1,5 @@
+.DS_Store
+.build/
+node_modules/
+/Fixtures/LocalBenchmark/
+/.claude/codebase_index.md

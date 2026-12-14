@@ -30,4 +30,6 @@ Scripts/test-webkit.sh
 Scripts/measure.sh /Applications/Aluminum.app
 ```
 
+ライセンスは MIT です([LICENSE](<LICENSE>))。同梱している部品のライセンスは [THIRD_PARTY_LICENSES.md](<THIRD_PARTY_LICENSES.md>) にまとめています。
+
 部品選定の実測は [PREFLIGHT.md](<PREFLIGHT.md>)、主な選択は [DECISIONS.md](<DECISIONS.md>)、インストール済みアプリの実測と確認結果は [VALIDATION.md](<VALIDATION.md>) を参照してください。

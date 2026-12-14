@@ -4,6 +4,10 @@
 html,body{height:100%;margin:0;background:var(--page);color:var(--ink)}
 body{display:flex;flex-direction:column}
 #large-notice{flex:none;padding:6px 14px;font:12px system-ui;background:var(--panel);color:var(--muted);border-bottom:1px solid var(--border);text-align:center}
+#status{position:fixed;right:12px;bottom:10px;z-index:10;padding:3px 10px;border:1px solid var(--border);border-radius:6px;background:var(--panel);color:var(--muted);font:12px system-ui;font-variant-numeric:tabular-nums;white-space:nowrap;transition:opacity .15s}
+body.minimap #status{right:calc(min(120px, 16.666667vw) + 12px)}
+#status.hover{opacity:0}
+#status.hover:hover{opacity:1}
 #editor{--body-font:'LINE Seed JP_TTF';--body-size:18px;flex:1;min-height:0;position:relative}
 #editor .cm-editor{height:100%;outline:none;color:var(--ink);background:var(--page);font-size:var(--body-size);--measure:min(40em, 800px);--gutter:48px}
 #editor .cm-scroller{font-family:var(--body-font),-apple-system,BlinkMacSystemFont,sans-serif;line-height:1.62;overscroll-behavior:contain}

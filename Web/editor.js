@@ -13,12 +13,14 @@ import './preview.css';
 
 const host = document.querySelector('#editor');
 const banner = document.querySelector('#large-notice');
+const statusBar = document.querySelector('#status');
 const send = message => window.webkit?.messageHandlers.aluminum.postMessage(message);
 const tabs = new Map();
 const mode = new Compartment(), map = new Compartment(), wrapping = new Compartment();
 const historyExtension = history();
 let view, active, scrollFrame;
-const settings = {font:'LINE Seed JP_TTF', size:18, minimap:true, limitWidth:false, wrap:true};
+const settings = {font:'LINE Seed JP_TTF', size:18, minimap:true, limitWidth:false, wrap:true, status:true, statusHover:false};
+let statusTimer;
 const colors = HighlightStyle.define([
   {tag:t.heading, color:'var(--heading)', fontWeight:'bold'},
   {tag:t.strong, fontWeight:'bold'}, {tag:t.emphasis, fontStyle:'italic'},
@@ -65,8 +67,34 @@ const base = [
     {key:'Enter',run:continueList}, {key:'Backspace',run:deleteMarkupBackward}, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap,
   ]),
   EditorView.contentAttributes.of({'aria-label':'Markdown',spellcheck:'false',autocorrect:'off',autocapitalize:'off'}),
-  EditorView.updateListener.of(update => { if(update.docChanged && active) reportDirty(active, update.state.doc); }),
+  EditorView.updateListener.of(update => {
+    if(update.docChanged && active) reportDirty(active, update.state.doc);
+    if(update.docChanged || update.selectionSet) scheduleStatus();
+  }),
 ];
+
+// Characters exclude line breaks; a surrogate pair counts once.
+function countChars(doc, from = 0, to = doc.length) {
+  let n = 0;
+  for (const iter = doc.iterRange(from, to); !iter.next().done;) {
+    if (iter.lineBreak) continue;
+    const s = iter.value;
+    n += s.length;
+    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c >= 0xdc00 && c < 0xe000) n--; }
+  }
+  return n;
+}
+function updateStatus() {
+  statusTimer = null;
+  statusBar.hidden = !settings.status || !view;
+  if (statusBar.hidden) return;
+  const {doc, selection} = view.state;
+  const total = countChars(doc).toLocaleString('ja-JP');
+  const picked = selection.ranges.reduce((n, r) => n + (r.empty ? 0 : countChars(doc, r.from, r.to)), 0);
+  statusBar.textContent = picked ? `${picked.toLocaleString('ja-JP')} / ${total} 文字` : `${total} 文字`;
+}
+// Coalesce keystrokes so a large file is counted at most a few times a second.
+function scheduleStatus() { if (!statusTimer) statusTimer = setTimeout(updateStatus, 120); }
 
 function text(s) { return Text.of(s.split(/\r\n?|\n/)); }
 function reportDirty(tab, doc = tab.state.doc) {
@@ -92,7 +120,7 @@ function activate(tab) {
   storeActive();
   active = tab;
   updateBanner();
-  if (!tab) { view?.destroy(); view = null; return; }
+  if (!tab) { view?.destroy(); view = null; updateStatus(); return; }
   const state = tab.state.update({effects:StateEffect.reconfigure.of([
     base, mode.of(oneMode(tab)), map.of(settings.minimap ? minimap : []),
     wrapping.of(settings.wrap ? EditorView.lineWrapping : []),
@@ -103,6 +131,7 @@ function activate(tab) {
   restore();
   view.focus();
   scrollFrame = requestAnimationFrame(() => { scrollFrame = null; restore(); });
+  updateStatus();
 }
 function createTab(message) {
   const doc = text(message.text);
@@ -116,6 +145,9 @@ function setSettings(message) {
   host.style.setProperty('--body-font', JSON.stringify(settings.font));
   host.style.setProperty('--body-size', `${settings.size}px`);
   host.classList.toggle('full-width', !settings.limitWidth || !settings.wrap);
+  document.body.classList.toggle('minimap', settings.minimap);
+  statusBar.classList.toggle('hover', settings.statusHover);
+  updateStatus();
   if (view && hadMap !== settings.minimap) view.dispatch({effects:map.reconfigure(settings.minimap ? minimap : [])});
   if (view && hadWrap !== settings.wrap) view.dispatch({effects:wrapping.reconfigure(settings.wrap ? EditorView.lineWrapping : [])});
   view?.requestMeasure();

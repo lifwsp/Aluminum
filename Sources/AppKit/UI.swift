@@ -385,7 +385,8 @@ private final class EditorWindow: NSWindowController, NSWindowDelegate {
     func updateSettings() {
         guard bridgeReady else { return }
         bridge?.send(["type": "settings", "font": app.fontFamily, "size": app.fontSize, "minimap": app.minimap,
-                     "limitWidth": app.limitWidth, "wrap": app.wrap])
+                     "limitWidth": app.limitWidth, "wrap": app.wrap,
+                     "status": app.statusBar, "statusHover": app.statusHover])
     }
 
     func command(_ name: String) {
@@ -822,6 +823,8 @@ final class AluminumApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     fileprivate var minimap: Bool { defaults.object(forKey: "editorMinimap") as? Bool ?? true }
     fileprivate var limitWidth: Bool { defaults.object(forKey: "editorLimitWidth") as? Bool ?? false }
     fileprivate var wrap: Bool { defaults.object(forKey: "editorWrap") as? Bool ?? true }
+    fileprivate var statusBar: Bool { defaults.object(forKey: "editorStatusBar") as? Bool ?? true }
+    fileprivate var statusHover: Bool { defaults.object(forKey: "editorStatusHover") as? Bool ?? false }
     private var settingsWindow: SettingsWindow?
     private var current: EditorWindow? {
         editors.first { $0.window?.isKeyWindow == true } ?? editors.first { $0.window?.isMainWindow == true } ?? lastEditor ?? editors.last
@@ -1020,18 +1023,28 @@ final class AluminumApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         settingsChanged()
     }
 
-    fileprivate func setMinimap(_ on: Bool) {
-        defaults.set(on, forKey: "editorMinimap")
+    @objc private func toggleMinimap(_ sender: Any?) {
+        defaults.set(!minimap, forKey: "editorMinimap")
         settingsChanged()
     }
 
-    fileprivate func setLimitWidth(_ on: Bool) {
-        defaults.set(on, forKey: "editorLimitWidth")
+    @objc private func toggleLimitWidth(_ sender: Any?) {
+        defaults.set(!limitWidth, forKey: "editorLimitWidth")
         settingsChanged()
     }
 
-    fileprivate func setWrap(_ on: Bool) {
-        defaults.set(on, forKey: "editorWrap")
+    @objc private func toggleWrap(_ sender: Any?) {
+        defaults.set(!wrap, forKey: "editorWrap")
+        settingsChanged()
+    }
+
+    @objc private func toggleStatusBar(_ sender: Any?) {
+        defaults.set(!statusBar, forKey: "editorStatusBar")
+        settingsChanged()
+    }
+
+    @objc private func setStatusVisibility(_ sender: NSMenuItem) {
+        defaults.set(sender.tag == 1, forKey: "editorStatusHover")
         settingsChanged()
     }
 
@@ -1045,6 +1058,17 @@ final class AluminumApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let editor = current
         if action == #selector(editorCommand(_:)), menuItem.representedObject as? String == "source" {
             menuItem.state = editor?.selectedDocument?.source == true ? .on : .off
+        }
+        if action == #selector(toggleWrap(_:)) { menuItem.state = wrap ? .on : .off }
+        if action == #selector(toggleLimitWidth(_:)) {
+            menuItem.state = limitWidth ? .on : .off
+            return wrap // The width limit only sets where lines wrap.
+        }
+        if action == #selector(toggleMinimap(_:)) { menuItem.state = minimap ? .on : .off }
+        if action == #selector(toggleStatusBar(_:)) { menuItem.state = statusBar ? .on : .off }
+        if action == #selector(setStatusVisibility(_:)) {
+            menuItem.state = (menuItem.tag == 1) == statusHover ? .on : .off
+            return statusBar
         }
         if terminating { return false }
         if action == #selector(save(_:)) || action == #selector(editorCommand(_:)) {
@@ -1123,6 +1147,16 @@ final class AluminumApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let view = section("表示")
         command(view, "ソースモード", "source", "e")
         view.addItem(.separator())
+        add(view, "文章を折り返す", #selector(toggleWrap(_:)), target: self)
+        add(view, "本文の幅を制限する(全角40字程度)", #selector(toggleLimitWidth(_:)), target: self)
+        add(view, "ミニマップ", #selector(toggleMinimap(_:)), target: self)
+        add(view, "ステータスバー", #selector(toggleStatusBar(_:)), target: self)
+        for (index, title) in ["常に表示", "ポインタを置いたときだけ表示"].enumerated() {
+            let item = add(view, title, #selector(setStatusVisibility(_:)), target: self)
+            item.tag = index
+            item.indentationLevel = 1
+        }
+        view.addItem(.separator())
         add(view, "文字を拡大", #selector(zoomIn(_:)), "+", target: self)
         let equal = add(view, "文字を拡大", #selector(zoomIn(_:)), "=", target: self)
         equal.isHidden = true
@@ -1156,13 +1190,10 @@ private final class SettingsWindow: NSWindowController {
     private let fontLabel = NSTextField(labelWithString: "")
     private let sizeField = NSTextField()
     private let sizeStepper = NSStepper()
-    private let wrap = NSButton(checkboxWithTitle: "文章を折り返す", target: nil, action: nil)
-    private let limitWidth = NSButton(checkboxWithTitle: "本文の幅を制限する(全角40字程度)", target: nil, action: nil)
-    private let minimap = NSButton(checkboxWithTitle: "ミニマップを表示する", target: nil, action: nil)
 
     init(app: AluminumApp) {
         self.app = app
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 200),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 120),
                               styleMask: [.titled, .closable], backing: .buffered, defer: true)
         window.title = "設定"
         window.isReleasedWhenClosed = false
@@ -1182,21 +1213,12 @@ private final class SettingsWindow: NSWindowController {
         sizeStepper.valueWraps = false
         sizeStepper.target = self
         sizeStepper.action = #selector(sizeStepped(_:))
-        wrap.target = self
-        wrap.action = #selector(toggled(_:))
-        limitWidth.target = self
-        limitWidth.action = #selector(toggled(_:))
-        minimap.target = self
-        minimap.action = #selector(toggled(_:))
 
         let fontRow = NSStackView(views: [fontLabel, chooseFont])
         let sizeRow = NSStackView(views: [sizeField, NSTextField(labelWithString: "pt"), sizeStepper])
         let grid = NSGridView(views: [
             [NSTextField(labelWithString: "本文のフォント:"), fontRow],
             [NSTextField(labelWithString: "文字の大きさ:"), sizeRow],
-            [NSTextField(labelWithString: "表示:"), wrap],
-            [NSGridCell.emptyContentView, limitWidth],
-            [NSGridCell.emptyContentView, minimap],
         ])
         grid.column(at: 0).xPlacement = .trailing
         grid.rowAlignment = .firstBaseline
@@ -1224,18 +1246,8 @@ private final class SettingsWindow: NSWindowController {
         fontLabel.stringValue = app.fontDisplayName
         sizeField.integerValue = Int(app.fontSize)
         sizeStepper.integerValue = Int(app.fontSize)
-        wrap.state = app.wrap ? .on : .off
-        limitWidth.state = app.limitWidth ? .on : .off
-        // The width limit only sets where lines wrap.
-        limitWidth.isEnabled = app.wrap
-        minimap.state = app.minimap ? .on : .off
     }
 
     @objc private func sizeEdited(_ sender: NSTextField) { app.changeSize(to: sender.doubleValue) }
     @objc private func sizeStepped(_ sender: NSStepper) { app.changeSize(to: sender.doubleValue) }
-    @objc private func toggled(_ sender: NSButton) {
-        if sender === wrap { app.setWrap(sender.state == .on) }
-        else if sender === limitWidth { app.setLimitWidth(sender.state == .on) }
-        else { app.setMinimap(sender.state == .on) }
-    }
 }

@@ -4,6 +4,8 @@
 <key>CFBundleName</key><string>Aluminum</string>
 <key>CFBundleDisplayName</key><string>Aluminum</string>
 <key>CFBundleIdentifier</key><string>local.aluminum.editor</string>
+<key>CFBundleIconFile</key><string>Aluminum</string>
+<key>CFBundleIconName</key><string>Aluminum</string>
 <key>CFBundleExecutable</key><string>Aluminum</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>

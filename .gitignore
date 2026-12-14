@@ -3,3 +3,11 @@
 node_modules/
 /Fixtures/LocalBenchmark/
 /.claude/codebase_index.md
+# Icon design: generated layers, rejected drafts (regenerate with Design/Icon/*.py)
+/Design/Icon/spun/
+/Design/Icon/Aluminum-flat.icon/
+/Design/Icon/concepts/*/
+/Design/Icon/concepts/*.icon/
+/Design/Icon/concepts/A-rings.png
+/Design/Icon/concepts/B-fins.png
+/Design/Icon/concepts/C-tridecagon.png

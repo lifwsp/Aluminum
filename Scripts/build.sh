@@ -13,6 +13,8 @@ product="$staging/Aluminum.app"
 mkdir -p "$product/Contents/MacOS" "$product/Contents/Resources" "$(dirname -- "$app")"
 node Scripts/build-web.mjs "$product/Contents/Resources/Web"
 cp Sources/AppKit/Info.plist "$product/Contents/Info.plist"
+# App icon: compile the Icon Composer bundle into Assets.car (Liquid Glass) + Aluminum.icns (fallback).
+xcrun actool "$root/Design/Icon/Aluminum.icon" --compile "$product/Contents/Resources" --platform macosx --minimum-deployment-target 14.0 --app-icon Aluminum --include-all-app-icons --output-partial-info-plist "$staging/icon-partial.plist" --errors --warnings >/dev/null
 if [[ $mode == debug ]]; then flags=(-Onone -g -D DEBUG); else flags=(-O -whole-module-optimization); fi
 xcrun swiftc -warnings-as-errors -swift-version 5 -target "$(uname -m)-apple-macos14.0" "${flags[@]}" Sources/AppKit/*.swift -o "$product/Contents/MacOS/Aluminum"
 /usr/bin/codesign --force --sign - "$product"

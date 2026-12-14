@@ -15,10 +15,10 @@ const host = document.querySelector('#editor');
 const banner = document.querySelector('#large-notice');
 const send = message => window.webkit?.messageHandlers.aluminum.postMessage(message);
 const tabs = new Map();
-const mode = new Compartment(), map = new Compartment();
+const mode = new Compartment(), map = new Compartment(), wrapping = new Compartment();
 const historyExtension = history();
 let view, active, scrollFrame;
-const settings = {font:'LINE Seed JP_TTF', size:18, minimap:true};
+const settings = {font:'LINE Seed JP_TTF', size:18, minimap:true, limitWidth:false, wrap:true};
 const colors = HighlightStyle.define([
   {tag:t.heading, color:'var(--heading)', fontWeight:'bold'},
   {tag:t.strong, fontWeight:'bold'}, {tag:t.emphasis, fontStyle:'italic'},
@@ -57,7 +57,7 @@ function replacePanel(v) {
   return true;
 }
 const base = [
-  historyExtension, markdownLanguage, EditorView.lineWrapping, drawSelection(), highlightSpecialChars(),
+  historyExtension, markdownLanguage, drawSelection(), highlightSpecialChars(),
   syntaxHighlighting(colors), syntaxHighlighting(defaultHighlightStyle, {fallback:true}),
   search({top:true}), keymap.of([
     {key:'Mod-b',run:bold}, {key:'Mod-i',run:italic}, {key:'Mod-k',run:link},
@@ -95,6 +95,7 @@ function activate(tab) {
   if (!tab) { view?.destroy(); view = null; return; }
   const state = tab.state.update({effects:StateEffect.reconfigure.of([
     base, mode.of(oneMode(tab)), map.of(settings.minimap ? minimap : []),
+    wrapping.of(settings.wrap ? EditorView.lineWrapping : []),
   ])}).state;
   if (view) view.setState(state);
   else view = new EditorView({state,parent:host});
@@ -109,12 +110,14 @@ function createTab(message) {
     notice:message.large, saved:doc, state:EditorState.create({doc,extensions:historyExtension}), scroll:[0,0]});
 }
 function setSettings(message) {
-  const hadMap = settings.minimap;
+  const hadMap = settings.minimap, hadWrap = settings.wrap;
   for (const key of Object.keys(settings)) if (message[key] !== undefined) settings[key] = message[key];
   // CSSOM quoting prevents a family name from appending declarations.
   host.style.setProperty('--body-font', JSON.stringify(settings.font));
   host.style.setProperty('--body-size', `${settings.size}px`);
+  host.classList.toggle('full-width', !settings.limitWidth || !settings.wrap);
   if (view && hadMap !== settings.minimap) view.dispatch({effects:map.reconfigure(settings.minimap ? minimap : [])});
+  if (view && hadWrap !== settings.wrap) view.dispatch({effects:wrapping.reconfigure(settings.wrap ? EditorView.lineWrapping : [])});
   view?.requestMeasure();
 }
 function execute(name) {

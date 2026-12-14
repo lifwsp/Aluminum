@@ -5,9 +5,13 @@ html,body{height:100%;margin:0;background:var(--page);color:var(--ink)}
 body{display:flex;flex-direction:column}
 #large-notice{flex:none;padding:6px 14px;font:12px system-ui;background:var(--panel);color:var(--muted);border-bottom:1px solid var(--border);text-align:center}
 #editor{--body-font:'LINE Seed JP_TTF';--body-size:18px;flex:1;min-height:0;position:relative}
-#editor .cm-editor{height:100%;outline:none;color:var(--ink);background:var(--page);font-size:var(--body-size);--measure:min(40em, 800px)}
+#editor .cm-editor{height:100%;outline:none;color:var(--ink);background:var(--page);font-size:var(--body-size);--measure:min(40em, 800px);--gutter:48px}
 #editor .cm-scroller{font-family:var(--body-font),-apple-system,BlinkMacSystemFont,sans-serif;line-height:1.62;overscroll-behavior:contain}
-#editor .cm-content{padding:28px 0 48px;max-width:var(--measure);width:calc(100% - 52px - var(--cm-minimap-width, 0px));margin-inline:auto;caret-color:var(--ink)}
+#editor.full-width .cm-editor{--measure:none}
+#editor .cm-content{padding:28px 0 48px;max-width:var(--measure);width:calc(100% - 2 * var(--gutter) - var(--cm-minimap-width, 0px));margin-inline:auto;flex-grow:0;caret-color:var(--ink)}
+/* CodeMirror's .cm-content has flex-grow:2; without a max-width it would absorb the auto margins. */
+/* Without wrapping, long lines widen the content and the scroller scrolls sideways. */
+#editor .cm-content:not(.cm-lineWrapping){width:auto;min-width:calc(100% - 2 * var(--gutter) - var(--cm-minimap-width, 0px));margin-inline:var(--gutter);flex-grow:1}
 #editor .cm-line{padding:0;overflow-wrap:anywhere}
 #editor .cm-editor.cm-focused>.cm-scroller>.cm-selectionLayer .cm-selectionBackground,#editor .cm-selectionBackground{background:color-mix(in srgb,var(--accent),transparent 72%)}
 #editor .cm-cursor{border-left-color:var(--ink)}

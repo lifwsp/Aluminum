@@ -384,7 +384,8 @@ private final class EditorWindow: NSWindowController, NSWindowDelegate {
 
     func updateSettings() {
         guard bridgeReady else { return }
-        bridge?.send(["type": "settings", "font": app.fontFamily, "size": app.fontSize, "minimap": app.minimap])
+        bridge?.send(["type": "settings", "font": app.fontFamily, "size": app.fontSize, "minimap": app.minimap,
+                     "limitWidth": app.limitWidth, "wrap": app.wrap])
     }
 
     func command(_ name: String) {
@@ -819,6 +820,9 @@ final class AluminumApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     fileprivate var fontFamily: String { defaults.string(forKey: "editorFontFamily") ?? "LINE Seed JP_TTF" }
     fileprivate var fontSize: Double { (defaults.object(forKey: "editorFontSize") as? NSNumber)?.doubleValue ?? 18 }
     fileprivate var minimap: Bool { defaults.object(forKey: "editorMinimap") as? Bool ?? true }
+    fileprivate var limitWidth: Bool { defaults.object(forKey: "editorLimitWidth") as? Bool ?? false }
+    fileprivate var wrap: Bool { defaults.object(forKey: "editorWrap") as? Bool ?? true }
+    private var settingsWindow: SettingsWindow?
     private var current: EditorWindow? {
         editors.first { $0.window?.isKeyWindow == true } ?? editors.first { $0.window?.isMainWindow == true } ?? lastEditor ?? editors.last
     }
@@ -974,7 +978,20 @@ final class AluminumApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if let command = sender.representedObject as? String { current?.command(command) }
     }
 
-    @objc private func showFonts(_ sender: Any?) {
+    @objc private func showSettings(_ sender: Any?) {
+        if settingsWindow == nil { settingsWindow = SettingsWindow(app: self) }
+        settingsWindow?.refresh()
+        settingsWindow?.showWindow(nil)
+        settingsWindow?.window?.makeKeyAndOrderFront(nil)
+    }
+
+    fileprivate var fontDisplayName: String {
+        let font = defaults.string(forKey: "editorFontName").flatMap { NSFont(name: $0, size: fontSize) }
+            ?? NSFont(name: fontFamily, size: fontSize)
+        return font?.displayName ?? fontFamily
+    }
+
+    @objc fileprivate func showFonts(_ sender: Any?) {
         let manager = NSFontManager.shared
         manager.target = self
         let font = defaults.string(forKey: "editorFontName").flatMap { NSFont(name: $0, size: fontSize) }
@@ -998,20 +1015,34 @@ final class AluminumApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc private func zoomIn(_ sender: Any?) { changeSize(to: fontSize + 1) }
     @objc private func zoomOut(_ sender: Any?) { changeSize(to: fontSize - 1) }
     @objc private func resetZoom(_ sender: Any?) { changeSize(to: 18) }
-    private func changeSize(to proposed: Double) {
-        defaults.set(min(72, max(8, proposed)), forKey: "editorFontSize")
-        editors.forEach { $0.updateSettings() }
+    fileprivate func changeSize(to proposed: Double) {
+        defaults.set(min(72, max(8, proposed.rounded())), forKey: "editorFontSize")
+        settingsChanged()
     }
 
-    @objc private func toggleMinimap(_ sender: Any?) {
-        defaults.set(!minimap, forKey: "editorMinimap")
+    fileprivate func setMinimap(_ on: Bool) {
+        defaults.set(on, forKey: "editorMinimap")
+        settingsChanged()
+    }
+
+    fileprivate func setLimitWidth(_ on: Bool) {
+        defaults.set(on, forKey: "editorLimitWidth")
+        settingsChanged()
+    }
+
+    fileprivate func setWrap(_ on: Bool) {
+        defaults.set(on, forKey: "editorWrap")
+        settingsChanged()
+    }
+
+    private func settingsChanged() {
         editors.forEach { $0.updateSettings() }
+        settingsWindow?.refresh()
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         let action = menuItem.action
         let editor = current
-        if action == #selector(toggleMinimap(_:)) { menuItem.state = minimap ? .on : .off }
         if action == #selector(editorCommand(_:)), menuItem.representedObject as? String == "source" {
             menuItem.state = editor?.selectedDocument?.source == true ? .on : .off
         }
@@ -1057,6 +1088,8 @@ final class AluminumApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let application = section("Aluminum")
         add(application, "Aluminum について", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), target: NSApp)
         application.addItem(.separator())
+        add(application, "設定…", #selector(showSettings(_:)), ",", target: self)
+        application.addItem(.separator())
         add(application, "Aluminum を隠す", #selector(NSApplication.hide(_:)), "h", target: NSApp)
         add(application, "ほかを隠す", #selector(NSApplication.hideOtherApplications(_:)), "h", modifiers: [.command, .option], target: NSApp)
         add(application, "すべてを表示", #selector(NSApplication.unhideAllApplications(_:)), target: NSApp)
@@ -1089,9 +1122,7 @@ final class AluminumApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         let view = section("表示")
         command(view, "ソースモード", "source", "e")
-        add(view, "ミニマップ", #selector(toggleMinimap(_:)), target: self)
         view.addItem(.separator())
-        add(view, "フォントを表示…", #selector(showFonts(_:)), "t", target: self)
         add(view, "文字を拡大", #selector(zoomIn(_:)), "+", target: self)
         let equal = add(view, "文字を拡大", #selector(zoomIn(_:)), "=", target: self)
         equal.isHidden = true
@@ -1114,5 +1145,97 @@ final class AluminumApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         add(windows, "すべてを手前に移動", #selector(NSApplication.arrangeInFront(_:)), target: NSApp)
         NSApp.mainMenu = main
         NSApp.windowsMenu = windows
+    }
+}
+
+// Settings that apply to every window. Values live in UserDefaults; AluminumApp
+// owns the writes so the editors and this window stay in step.
+@MainActor
+private final class SettingsWindow: NSWindowController {
+    private unowned let app: AluminumApp
+    private let fontLabel = NSTextField(labelWithString: "")
+    private let sizeField = NSTextField()
+    private let sizeStepper = NSStepper()
+    private let wrap = NSButton(checkboxWithTitle: "文章を折り返す", target: nil, action: nil)
+    private let limitWidth = NSButton(checkboxWithTitle: "本文の幅を制限する(全角40字程度)", target: nil, action: nil)
+    private let minimap = NSButton(checkboxWithTitle: "ミニマップを表示する", target: nil, action: nil)
+
+    init(app: AluminumApp) {
+        self.app = app
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 200),
+                              styleMask: [.titled, .closable], backing: .buffered, defer: true)
+        window.title = "設定"
+        window.isReleasedWhenClosed = false
+        super.init(window: window)
+
+        let chooseFont = NSButton(title: "変更…", target: app, action: #selector(AluminumApp.showFonts(_:)))
+        fontLabel.lineBreakMode = .byTruncatingTail
+        sizeField.formatter = {
+            let f = NumberFormatter(); f.minimum = 8; f.maximum = 72; f.maximumFractionDigits = 0; return f
+        }()
+        sizeField.target = self
+        sizeField.action = #selector(sizeEdited(_:))
+        sizeField.widthAnchor.constraint(equalToConstant: 48).isActive = true
+        sizeStepper.minValue = 8
+        sizeStepper.maxValue = 72
+        sizeStepper.increment = 1
+        sizeStepper.valueWraps = false
+        sizeStepper.target = self
+        sizeStepper.action = #selector(sizeStepped(_:))
+        wrap.target = self
+        wrap.action = #selector(toggled(_:))
+        limitWidth.target = self
+        limitWidth.action = #selector(toggled(_:))
+        minimap.target = self
+        minimap.action = #selector(toggled(_:))
+
+        let fontRow = NSStackView(views: [fontLabel, chooseFont])
+        let sizeRow = NSStackView(views: [sizeField, NSTextField(labelWithString: "pt"), sizeStepper])
+        let grid = NSGridView(views: [
+            [NSTextField(labelWithString: "本文のフォント:"), fontRow],
+            [NSTextField(labelWithString: "文字の大きさ:"), sizeRow],
+            [NSTextField(labelWithString: "表示:"), wrap],
+            [NSGridCell.emptyContentView, limitWidth],
+            [NSGridCell.emptyContentView, minimap],
+        ])
+        grid.column(at: 0).xPlacement = .trailing
+        grid.rowAlignment = .firstBaseline
+        grid.rowSpacing = 12
+        grid.columnSpacing = 8
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        let content = NSView()
+        content.addSubview(grid)
+        NSLayoutConstraint.activate([
+            grid.topAnchor.constraint(equalTo: content.topAnchor, constant: 24),
+            grid.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -24),
+            grid.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 28),
+            grid.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -28),
+            fontLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 220),
+        ])
+        window.contentView = content
+        window.center()
+        refresh()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func refresh() {
+        fontLabel.stringValue = app.fontDisplayName
+        sizeField.integerValue = Int(app.fontSize)
+        sizeStepper.integerValue = Int(app.fontSize)
+        wrap.state = app.wrap ? .on : .off
+        limitWidth.state = app.limitWidth ? .on : .off
+        // The width limit only sets where lines wrap.
+        limitWidth.isEnabled = app.wrap
+        minimap.state = app.minimap ? .on : .off
+    }
+
+    @objc private func sizeEdited(_ sender: NSTextField) { app.changeSize(to: sender.doubleValue) }
+    @objc private func sizeStepped(_ sender: NSStepper) { app.changeSize(to: sender.doubleValue) }
+    @objc private func toggled(_ sender: NSButton) {
+        if sender === wrap { app.setWrap(sender.state == .on) }
+        else if sender === limitWidth { app.setLimitWidth(sender.state == .on) }
+        else { app.setMinimap(sender.state == .on) }
     }
 }

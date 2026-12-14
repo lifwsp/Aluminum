@@ -1,9 +1,11 @@
-import { Language, LanguageDescription, ParseContext, defineLanguageFacet, languageDataProp } from '@codemirror/language';
+import { Language, LanguageDescription, ParseContext, languageDataProp } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
+import { markdownLanguage as upstreamMarkdown } from '@codemirror/lang-markdown';
 import { GFM, parseCode, parser } from '@lezer/markdown';
 import { previewMarkdown } from './preview.js';
 
-const data = defineLanguageFacet({ commentTokens: {block: {open: '<!--', close: '-->'}} });
+// Share lang-markdown's language facet so its list commands (Enter/Backspace in editor.js) recognize this parser.
+const data = upstreamMarkdown.data;
 export const markdownLanguage = new Language(data, parser.configure([
   ...GFM, previewMarkdown,
   { props: [languageDataProp.add({Document: data})] },

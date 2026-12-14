@@ -1,6 +1,7 @@
 import { Compartment, EditorState, StateEffect, Text } from '@codemirror/state';
 import { EditorView, drawSelection, highlightSpecialChars, keymap } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap, isolateHistory, redo, undo } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory, redo, undo } from '@codemirror/commands';
+import { deleteMarkupBackward, insertNewlineContinueMarkupCommand } from '@codemirror/lang-markdown';
 import { HighlightStyle, defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { closeSearchPanel, openSearchPanel, search, searchKeymap } from '@codemirror/search';
 import { tags as t } from '@lezer/highlight';
@@ -46,6 +47,8 @@ function markup(prefix, suffix=prefix, fill='') {
   };
 }
 import { EditorSelection } from '@codemirror/state';
+// Enter on an empty item ends the list (as in Obsidian) instead of loosening it.
+const continueList = insertNewlineContinueMarkupCommand({nonTightLists:false});
 const bold = markup('**'), italic = markup('*'), link = markup('[', '](https://)');
 function replacePanel(v) {
   if (!openSearchPanel(v)) return false;
@@ -59,7 +62,7 @@ const base = [
   search({top:true}), keymap.of([
     {key:'Mod-b',run:bold}, {key:'Mod-i',run:italic}, {key:'Mod-k',run:link},
     {key:'Alt-Mod-f',run:replacePanel}, {key:'Mod-Shift-z',run:redo},
-    ...defaultKeymap, ...historyKeymap, ...searchKeymap,
+    {key:'Enter',run:continueList}, {key:'Backspace',run:deleteMarkupBackward}, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap,
   ]),
   EditorView.contentAttributes.of({'aria-label':'Markdown',spellcheck:'false',autocorrect:'off',autocapitalize:'off'}),
   EditorView.updateListener.of(update => { if(update.docChanged && active) reportDirty(active, update.state.doc); }),

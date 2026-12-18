@@ -102,7 +102,7 @@ final class LocalDocumentResources {
 }
 
 private final class LocalWebResources: NSObject, WKURLSchemeHandler {
-    struct Document { var url: URL; var vault: URL? }
+    struct Document { var url: URL?; var vault: URL? }
     var documents: [String: Document] = [:]
     private let folder: URL
     private var tasks: [ObjectIdentifier: WKURLSchemeTask] = [:]
@@ -128,7 +128,8 @@ private final class LocalWebResources: NSObject, WKURLSchemeHandler {
                   let kind = parts.queryItems?.first(where: { $0.name == "kind" })?.value,
                   let target = parts.queryItems?.first(where: { $0.name == "target" })?.value,
                   ["markdown", "wiki"].contains(kind) else { finish(key, status: 404); return }
-            LocalDocumentResources.lookup(target, kind: kind, from: document.url, vault: document.vault, image: true) { [weak self] image in
+            guard let from = document.url else { finish(key, status: 404); return }
+            LocalDocumentResources.lookup(target, kind: kind, from: from, vault: document.vault, image: true) { [weak self] image in
                 guard let self, self.tasks[key] != nil else { return }
                 guard let image else { self.finish(key, status: 404); return }
                 self.worker.async {
@@ -201,7 +202,7 @@ final class EditorBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate
         view.load(URLRequest(url: URL(string: "aluminum://app/index.html")!))
     }
 
-    func register(id: String, url: URL, vault: URL?) { resources.documents[id] = .init(url: url, vault: vault) }
+    func register(id: String, url: URL?, vault: URL?) { resources.documents[id] = .init(url: url, vault: vault) }
     func unregister(id: String) { resources.documents[id] = nil }
 
     func send(_ payload: [String: Any]) {

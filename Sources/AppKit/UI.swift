@@ -83,9 +83,12 @@ private struct MarkdownFormat {
 
 private final class EditorDocument {
     let id = UUID().uuidString
-    let url: URL
-    let vault: URL?
+    var url: URL?
+    var vault: URL?
     let large: Bool
+    /// まだディスクに無いときのタブ名。保存後はファイル名を使う。
+    private let untitledName: String
+    var displayName: String { url?.lastPathComponent ?? untitledName }
     var revision: DiskRevision
     var stamp: DiskStamp?
     var format: MarkdownFormat
@@ -99,6 +102,7 @@ private final class EditorDocument {
     init(url: URL, vault: URL?, image: DiskImage, text: String, format: MarkdownFormat) {
         self.url = url
         self.vault = vault
+        self.untitledName = url.lastPathComponent
         self.large = (image.data?.count ?? 0) > 1_000_000
         self.source = large
         self.revision = image.revision
@@ -106,6 +110,20 @@ private final class EditorDocument {
         self.format = format
         self.initialText = text
         self.editorBaseline = Self.digest(text)
+    }
+
+    /// ディスクに書かず、空の本文だけを持つ。保存したときに初めてパスが付く。
+    init(untitled name: String) {
+        url = nil
+        vault = nil
+        untitledName = name
+        large = false
+        source = false
+        revision = .missing
+        stamp = nil
+        format = MarkdownFormat(bom: false, newline: "\n")
+        initialText = ""
+        editorBaseline = Self.digest("")
     }
 
     static func digest(_ text: String) -> SHA256.Digest { SHA256.hash(data: Data(text.utf8)) }
@@ -173,11 +191,11 @@ private final class TabItem: NSView {
     required init?(coder: NSCoder) { nil }
 
     func update(_ document: EditorDocument, selected: Bool) {
-        let name = document.url.lastPathComponent
+        let name = document.displayName
         let title = (document.dirty ? "● " : "") + name
         titleButton.title = title
         titleButton.setAccessibilityLabel(name + (document.dirty ? "、未保存" : "") + (selected ? "、選択中" : ""))
-        titleButton.toolTip = document.url.path + (document.conflict ? "\nディスク上で変更されました" : "")
+        titleButton.toolTip = (document.url?.path ?? "未保存") + (document.conflict ? "\nディスク上で変更されました" : "")
         closeButton.setAccessibilityLabel("\(name) を閉じる")
         background.fillColor = selected ? .selectedContentBackgroundColor.withAlphaComponent(0.20) : .controlBackgroundColor.withAlphaComponent(0.70)
         widthConstraint.constant = min(225, max(94, ceil((title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width) + 40))
@@ -372,10 +390,14 @@ private final class EditorWindow: NSWindowController, NSWindowDelegate {
         }
         guard kind == "wiki" || kind == "markdown" else { return }
         if kind == "wiki", document.vault == nil {
-            showNotice("ボルト外のファイルです")
+            showNotice(document.url == nil ? "保存するとリンクを開けます" : "ボルト外のファイルです")
             return
         }
-        LocalDocumentResources.resolve(target, kind: kind, from: document.url, vault: document.vault) { [weak self, weak document] url in
+        guard let from = document.url else {
+            showNotice("保存するとリンクを開けます")
+            return
+        }
+        LocalDocumentResources.resolve(target, kind: kind, from: from, vault: document.vault) { [weak self, weak document] url in
             guard let self, let document, self.documents.contains(where: { $0 === document }) else { return }
             if let url { self.app.openFiles([url], preferred: self) }
             else { self.showNotice("ノートが見つかりません") }
@@ -468,7 +490,7 @@ private final class EditorWindow: NSWindowController, NSWindowDelegate {
 
     private func updateChrome() {
         for document in documents { tabItems[document.id]?.update(document, selected: document.id == selectedID) }
-        window?.title = selectedDocument?.url.lastPathComponent ?? "Aluminum"
+        window?.title = selectedDocument?.displayName ?? "Aluminum"
         window?.representedURL = selectedDocument?.url
         window?.isDocumentEdited = documents.contains(where: \.dirty)
     }
@@ -531,16 +553,16 @@ private final class EditorWindow: NSWindowController, NSWindowDelegate {
         if !app.terminating { app.drainOpens() }
     }
 
-    func saveSelected() {
+    func saveSelected(choosingLocation: Bool = false) {
         guard !busy, !webLocked, let document = selectedDocument else { return }
         busy = true
-        save(document, approved: nil) { [weak self] _ in self?.endOperation() }
+        save(document, approved: nil, choosingLocation: choosingLocation) { [weak self] _ in self?.endOperation() }
     }
 
     // Save always obtains the latest browser text, then verifies the exact disk
     // bytes immediately before the atomic replacement. An approval only applies
     // to the revision shown by the conflict alert, never to a subsequent edit.
-    private func save(_ document: EditorDocument, approved: DiskRevision?, completion: @escaping (Bool) -> Void) {
+    private func save(_ document: EditorDocument, approved: DiskRevision?, choosingLocation: Bool = false, completion: @escaping (Bool) -> Void) {
         requestText(document) { [weak self] text in
             guard let self else { completion(false); return }
             guard let text else {
@@ -548,8 +570,27 @@ private final class EditorWindow: NSWindowController, NSWindowDelegate {
                 completion(false)
                 return
             }
+            if choosingLocation || document.url == nil {
+                let suggested = document.url?.lastPathComponent ?? document.displayName
+                self.chooseSaveLocation(suggestedName: suggested, directory: document.url?.deletingLastPathComponent(), title: choosingLocation ? "名前をつけて保存" : "保存") { chosen in
+                    guard let chosen else { completion(false); return }
+                    let destination = chosen.standardizedFileURL.resolvingSymlinksInPath()
+                    if destination == document.url?.standardizedFileURL.resolvingSymlinksInPath() {
+                        self.save(document, approved: nil, completion: completion)
+                        return
+                    }
+                    if self.app.hasDocument(at: destination, otherThan: document) {
+                        self.showNotice("そのファイルは別のタブで開いています")
+                        completion(false)
+                        return
+                    }
+                    self.writeInitial(document, to: destination, text: text, completion: completion)
+                }
+                return
+            }
+            guard let url = document.url else { completion(false); return }
             do {
-                let image = try DiskImage.read(document.url)
+                let image = try DiskImage.read(url)
                 let current = image.revision
                 if current != document.revision, current != approved {
                     self.resolveConflict(document, image: image, completion: completion)
@@ -563,11 +604,11 @@ private final class EditorWindow: NSWindowController, NSWindowDelegate {
                 let data = document.format.encode(text)
                 // Preparing the outgoing bytes may take time for a large file.
                 // Check again if the path changed in the meantime.
-                if DiskStamp.at(document.url) != image.stamp {
+                if DiskStamp.at(url) != image.stamp {
                     self.save(document, approved: approved, completion: completion)
                     return
                 }
-                try data.write(to: document.url, options: .atomic)
+                try data.write(to: url, options: .atomic)
                 document.revision = .bytes(SHA256.hash(data: data))
                 document.stamp = nil
                 document.editorBaseline = digest
@@ -583,15 +624,52 @@ private final class EditorWindow: NSWindowController, NSWindowDelegate {
         }
     }
 
+    private func chooseSaveLocation(suggestedName: String, directory: URL?, title: String, completion: @escaping (URL?) -> Void) {
+        guard let window else { completion(nil); return }
+        let panel = NSSavePanel()
+        panel.title = title
+        panel.canCreateDirectories = true
+        panel.directoryURL = directory
+        panel.allowedContentTypes = LocalDocumentResources.noteExtensions.sorted().compactMap { UTType(filenameExtension: $0) }
+        let stem = (suggestedName as NSString).pathExtension.isEmpty ? suggestedName : (suggestedName as NSString).deletingPathExtension
+        panel.nameFieldStringValue = stem + ".md"
+        panel.beginSheetModal(for: window) { response in
+            completion(response == .OK ? panel.url : nil)
+        }
+    }
+
+    private func writeInitial(_ document: EditorDocument, to url: URL, text: String, completion: @escaping (Bool) -> Void) {
+        do {
+            let data = document.format.encode(text)
+            try data.write(to: url, options: .atomic)
+            document.url = url
+            document.vault = LocalDocumentResources.vault(for: url)
+            if let vault = document.vault { LocalDocumentResources.prime(vault) }
+            document.revision = .bytes(SHA256.hash(data: data))
+            document.stamp = nil
+            document.editorBaseline = EditorDocument.digest(text)
+            document.offeredRevision = nil
+            document.conflict = false
+            bridge?.register(id: document.id, url: url, vault: document.vault)
+            if bridgeReady { bridge?.send(["type": "saved", "id": document.id, "text": text]) }
+            else { document.dirty = false }
+            updateChrome()
+            completion(true)
+        } catch {
+            showError("ファイルを保存できませんでした", error: error, completion: { completion(false) })
+        }
+    }
+
     func checkDisk() {
         guard !busy, !webLocked else { return }
         for document in documents {
-            let stamp = DiskStamp.at(document.url)
+            guard let url = document.url else { continue }
+            let stamp = DiskStamp.at(url)
             if let stamp, stamp == document.stamp {
                 guard document.conflict, document.offeredRevision == nil,
                       document.dirty, window?.isKeyWindow == true else { continue }
             }
-            guard let image = try? DiskImage.read(document.url) else { continue }
+            guard let image = try? DiskImage.read(url) else { continue }
             let revision = image.revision
             if document.offeredRevision != revision { document.offeredRevision = nil }
             document.stamp = image.stamp
@@ -638,7 +716,7 @@ private final class EditorWindow: NSWindowController, NSWindowDelegate {
                     return
                 }
                 do {
-                    let newest = try DiskImage.read(document.url)
+                    let newest = try DiskImage.read(url)
                     if newest.revision == document.revision {
                         document.stamp = newest.stamp
                         document.conflict = false
@@ -680,8 +758,8 @@ private final class EditorWindow: NSWindowController, NSWindowDelegate {
         alert.alertStyle = .warning
         alert.messageText = "ディスク上で変更されました"
         alert.informativeText = image.data == nil
-            ? "「\(document.url.lastPathComponent)」が見つかりません。自分の変更で上書きすると、ファイルを作り直します。"
-            : "「\(document.url.lastPathComponent)」のディスク上の内容と、エディタの編集内容が異なります。"
+            ? "「\(document.displayName)」が見つかりません。自分の変更で上書きすると、ファイルを作り直します。"
+            : "「\(document.displayName)」のディスク上の内容と、エディタの編集内容が異なります。"
         let reloadButton = alert.addButton(withTitle: "読み込み直す")
         reloadButton.isEnabled = image.data != nil
         let overwriteButton = alert.addButton(withTitle: "自分の変更で上書き")
@@ -693,7 +771,8 @@ private final class EditorWindow: NSWindowController, NSWindowDelegate {
             switch result {
             case .alertFirstButtonReturn:
                 do {
-                    try self.reload(document, image: DiskImage.read(document.url))
+                    guard let url = document.url else { completion(false); return }
+                    try self.reload(document, image: DiskImage.read(url))
                     completion(true)
                 } catch {
                     self.showError("ファイルを読み込み直せませんでした", error: error, completion: { completion(false) })
@@ -737,7 +816,7 @@ private final class EditorWindow: NSWindowController, NSWindowDelegate {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "変更を保存しますか？"
-            alert.informativeText = "「\(document.url.lastPathComponent)」に保存されていない変更があります。"
+            alert.informativeText = "「\(document.displayName)」に保存されていない変更があります。"
             alert.addButton(withTitle: "保存")
             alert.addButton(withTitle: "保存しない").hasDestructiveAction = true
             alert.addButton(withTitle: "キャンセル").keyEquivalent = "\u{1b}"
@@ -886,28 +965,16 @@ final class AluminumApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return .terminateLater
     }
 
-    /// ファイルを指定せずに起動・再表示したとき、書類フォルダに空の Markdown を作って開く。
+    /// ファイルを指定せずに起動・再表示したとき、ディスクには書かず空の編集状態を開く。
     private func openFreshNote() {
-        do {
-            let url = try freshMarkdownURL()
-            try Data().write(to: url, options: .withoutOverwriting)
-            openFiles([url])
-        } catch {
-            let editor = current ?? makeWindow()
-            editor.showNotice("新しい Markdown ファイルを作成できませんでした")
-        }
-    }
-
-    private func freshMarkdownURL() throws -> URL {
-        let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        var candidate = documents.appendingPathComponent("無題").appendingPathExtension("md")
+        let used = Set(editors.flatMap(\.documents).filter { $0.url == nil }.map(\.displayName))
+        var name = "無題"
         var number = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = documents.appendingPathComponent("無題 \(number)").appendingPathExtension("md")
+        while used.contains(name) {
+            name = "無題 \(number)"
             number += 1
-            if number > 1000 { throw CocoaError(.fileWriteUnknown) }
         }
-        return candidate
+        makeWindow().add(EditorDocument(untitled: name))
     }
 
     private func makeWindow() -> EditorWindow {
@@ -922,6 +989,10 @@ final class AluminumApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         lastEditor = editor
         editor.showWindow(nil)
         return editor
+    }
+
+    fileprivate func hasDocument(at url: URL, otherThan document: EditorDocument) -> Bool {
+        editors.contains { $0.documents.contains { $0 !== document && $0.url == url } }
     }
 
     fileprivate func didFocus(_ editor: EditorWindow) { lastEditor = editor }
@@ -945,7 +1016,9 @@ final class AluminumApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let urls = request.urls.filter(\.isFileURL).map { $0.standardizedFileURL.resolvingSymlinksInPath() }
         guard !target.busy, target.window?.attachedSheet == nil,
               !editors.contains(where: { editor in
-                  (editor.busy || editor.window?.attachedSheet != nil) && editor.documents.contains { urls.contains($0.url) }
+                  (editor.busy || editor.window?.attachedSheet != nil) && editor.documents.contains { document in
+                      document.url.map { urls.contains($0) } ?? false
+                  }
               }) else { return }
         pendingOpens.removeFirst()
         for url in urls {
@@ -985,7 +1058,7 @@ final class AluminumApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
         panel.allowedContentTypes = markdownExtensions.sorted().compactMap { UTType(filenameExtension: $0) }
-        panel.directoryURL = target.selectedDocument?.url.deletingLastPathComponent()
+        panel.directoryURL = target.selectedDocument?.url?.deletingLastPathComponent()
         choosingFiles = true
         panel.beginSheetModal(for: window) { [weak self, weak target] response in
             guard let self else { return }
@@ -996,6 +1069,7 @@ final class AluminumApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     @objc private func save(_ sender: Any?) { current?.saveSelected() }
+    @objc private func saveAs(_ sender: Any?) { current?.saveSelected(choosingLocation: true) }
     @objc private func closeTab(_ sender: Any?) { current?.closeSelected() }
     @objc private func closeWindow(_ sender: Any?) { current?.window?.performClose(nil) }
     @objc private func previousTab(_ sender: Any?) { current?.stepTab(-1) }
@@ -1095,7 +1169,7 @@ final class AluminumApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return statusBar
         }
         if terminating { return false }
-        if action == #selector(save(_:)) || action == #selector(editorCommand(_:)) {
+        if action == #selector(save(_:)) || action == #selector(saveAs(_:)) || action == #selector(editorCommand(_:)) {
             return editor?.selectedDocument != nil && editor?.busy == false && editor?.window?.attachedSheet == nil
         }
         if action == #selector(selectNumberedTab(_:)) {
@@ -1149,6 +1223,7 @@ final class AluminumApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         add(file, "開く…", #selector(chooseFiles(_:)), "o", target: self)
         file.addItem(.separator())
         add(file, "保存", #selector(save(_:)), "s", target: self)
+        add(file, "名前をつけて保存…", #selector(saveAs(_:)), "s", modifiers: [.command, .shift], target: self)
         add(file, "タブを閉じる", #selector(closeTab(_:)), "w", target: self)
         add(file, "ウィンドウを閉じる", #selector(closeWindow(_:)), "w", modifiers: [.command, .shift], target: self)
 

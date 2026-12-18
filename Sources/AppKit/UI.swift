@@ -835,7 +835,7 @@ final class AluminumApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         installMenus()
         didFinishLaunching = true
         drainOpens()
-        if editors.isEmpty { _ = makeWindow() }
+        if editors.isEmpty { openFreshNote() }
         timer = Timer.scheduledTimer(withTimeInterval: 0.85, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.terminating, !self.choosingFiles else { return }
@@ -851,7 +851,7 @@ final class AluminumApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag, !terminating {
             if let current { current.window?.deminiaturize(nil); current.showWindow(nil) }
-            else { _ = makeWindow() }
+            else { openFreshNote() }
         }
         return true
     }
@@ -884,6 +884,30 @@ final class AluminumApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             next(0)
         }
         return .terminateLater
+    }
+
+    /// ファイルを指定せずに起動・再表示したとき、書類フォルダに空の Markdown を作って開く。
+    private func openFreshNote() {
+        do {
+            let url = try freshMarkdownURL()
+            try Data().write(to: url, options: .withoutOverwriting)
+            openFiles([url])
+        } catch {
+            let editor = current ?? makeWindow()
+            editor.showNotice("新しい Markdown ファイルを作成できませんでした")
+        }
+    }
+
+    private func freshMarkdownURL() throws -> URL {
+        let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        var candidate = documents.appendingPathComponent("無題").appendingPathExtension("md")
+        var number = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = documents.appendingPathComponent("無題 \(number)").appendingPathExtension("md")
+            number += 1
+            if number > 1000 { throw CocoaError(.fileWriteUnknown) }
+        }
+        return candidate
     }
 
     private func makeWindow() -> EditorWindow {
